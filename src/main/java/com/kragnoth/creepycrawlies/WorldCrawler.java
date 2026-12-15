@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.Nullable;
 import org.joml.Matrix3f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -46,14 +46,16 @@ public final class WorldCrawler {
     WorldCrawler(BugKind kind, float sizeT, Vec3 pos, State state, RandomSource r) {
         this.kind = kind;
         this.sizeT = sizeT;
-        this.size = kind.worldSize(sizeT);
+        this.size = kind.cfg().worldSize(sizeT);
         this.pos = pos;
         this.prevPos = pos;
         this.state = state;
-        this.curious = r.nextFloat() < 0.35f;
+        this.curious = r.nextInt(100) < CrawlerConfig.CURIOUS_PERCENT.get();
         float a = r.nextFloat() * (float) (Math.PI * 2);
         this.heading = new Vec3(Math.sin(a), 0, Math.cos(a));
-        this.life = 20 * (40 + r.nextInt(80));
+        int lo = Math.min(CrawlerConfig.LIFETIME_MIN.get(), CrawlerConfig.LIFETIME_MAX.get());
+        int hi = Math.max(CrawlerConfig.LIFETIME_MIN.get(), CrawlerConfig.LIFETIME_MAX.get());
+        this.life = 20 * (lo + r.nextInt(hi - lo + 1));
         this.descendSpeed = 0.015f + r.nextFloat() * 0.02f;
         updateRotation(true);
         prevRot.set(rot);
@@ -95,7 +97,7 @@ public final class WorldCrawler {
         Vec3 toPlayer = player.position().subtract(pos);
         double dist = toPlayer.length();
         Vec3 desired = null;
-        if (dist < 1.8 && (!curious || player.isSprinting())) {
+        if (dist < CrawlerConfig.SCURRY_DISTANCE.get() && (!curious || player.isSprinting())) {
             desired = toPlayer.scale(-1);
             scurry = true;
         } else if (curious && dist > 1.0 && dist < 9) {
@@ -108,14 +110,17 @@ public final class WorldCrawler {
         heading = rotateAround(heading, n, (r.nextFloat() - 0.5f) * 0.45f);
         heading = tangentNormalized(heading, n, r);
 
-        double speed = kind.speed * Math.sqrt(size / ((kind.worldMin + kind.worldMax) * 0.5)) * (scurry ? 2.3 : 1.0);
+        BugSettings cfg = kind.cfg();
+        boolean climb = CrawlerConfig.CLIMB_WALLS.get() && cfg.climbWalls.get();
+        double avg = (cfg.worldMin.get() + cfg.worldMax.get()) * 0.5 * cfg.sizeScale.get();
+        double speed = kind.speed * cfg.worldSpeed.get() * Math.sqrt(size / avg) * (scurry ? 2.3 : 1.0);
         walkPhase += (float) (speed / size * kind.stride);
 
-        if (CrawlerConfig.CLIMB_WALLS.get() && tryClimb(level, n, speed)) return;
+        if (climb && tryClimb(level, n, speed)) return;
 
         Vec3 next = pos.add(heading.scale(speed));
         if (isSolid(level, next.subtract(n.scale(0.06)))) {
-            if (!CrawlerConfig.CLIMB_WALLS.get() && isSolid(level, next.add(n.scale(0.05)))) {
+            if (!climb && isSolid(level, next.add(n.scale(0.05)))) {
                 heading = heading.scale(-1);
                 return;
             }
@@ -123,11 +128,11 @@ public final class WorldCrawler {
             return;
         }
         // lost support: on floors, usually turn back instead of going over the edge
-        if (normal == Direction.UP && (!CrawlerConfig.CLIMB_WALLS.get() || r.nextFloat() < 0.55f)) {
+        if (normal == Direction.UP && (!climb || r.nextFloat() < 0.55f)) {
             heading = rotateAround(heading.scale(-1), n, (r.nextFloat() - 0.5f) * 1.2f);
             return;
         }
-        if (!CrawlerConfig.CLIMB_WALLS.get() || !wrapEdge(level, n, speed)) startFall(heading.scale(speed));
+        if (!climb || !wrapEdge(level, n, speed)) startFall(heading.scale(speed));
     }
 
     /** Concave corner: a wall right ahead along one tangent axis. Climb onto it. */

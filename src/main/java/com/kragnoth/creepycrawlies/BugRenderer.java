@@ -1,41 +1,67 @@
 package com.kragnoth.creepycrawlies;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.EnumMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.model.HierarchicalModel;
-import net.minecraft.client.model.SilverfishModel;
-import net.minecraft.client.model.SpiderModel;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.model.monster.endermite.EndermiteModel;
+import net.minecraft.client.model.monster.silverfish.SilverfishModel;
+import net.minecraft.client.model.monster.spider.SpiderModel;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.util.LightCoordsUtil;
 
 /**
- * Draws bugs with real mob models and textures: vanilla spider, cave spider and silverfish
- * (so resource packs that retexture those mobs retexture the bugs too), plus the Alex's Caves
- * Gammaroach and Gloomoth when that mod is installed.
+ * Draws bugs with real mob models and textures (vanilla spider, cave spider, silverfish and
+ * endermite, so resource packs retexture the bugs too) plus the Alex's Caves Gammaroach and
+ * Gloomoth when that mod is installed.
  *
  * Expects the pose in bug space (+Y up off the surface, +Z forward, feet at Y=0) scaled so one
- * unit equals the bug's {@code size}; converts to entity model space internally.
- *
- * Note: every getBuffer call below may end the previous batch, so callers must not hold on to
- * a VertexConsumer across calls into this class.
+ * unit equals the bug's size. Output goes to a {@link Sink}: the world sink defers the drawing to
+ * the level's submit pass, the GUI sink draws straight into a picture-in-picture buffer.
  */
 public final class BugRenderer {
-    private static final Map<BugKind, HierarchicalModel<Entity>> VANILLA = new EnumMap<>(BugKind.class);
-    private static final RenderType SPIDER_EYES = RenderType.eyes(BugKind.SPIDER_EYES);
-    private static final int EYES_LIGHT = 0xF00000;
+    private static final Map<BugKind, EntityModel<LivingEntityRenderState>> VANILLA = new EnumMap<>(BugKind.class);
     private static final int WHITE = 0xFFFFFFFF;
+
+    /** Paints one model layer into a vertex consumer. */
+    public interface Painter {
+        void paint(PoseStack ps, VertexConsumer vc, int light, int color);
+    }
+
+    /** Where painted layers go. */
+    public interface Sink {
+        void layer(RenderType type, int light, int color, Painter painter);
+    }
 
     private BugRenderer() {}
 
-    private static HierarchicalModel<Entity> vanilla(BugKind kind) {
+    /** Deferred drawing through the level's submit system; {@code ps} is captured at each call. */
+    public static Sink world(SubmitNodeCollector collector, PoseStack ps) {
+        return (type, light, color, painter) -> collector.submitCustomGeometry(ps, type,
+                (pose, vc) -> BugModel.run(pose, s -> painter.paint(s, vc, light, color)));
+    }
+
+    /** Immediate drawing into a buffer source (GUI picture-in-picture). */
+    public static Sink immediate(MultiBufferSource buffers, PoseStack ps) {
+        return (type, light, color, painter) -> painter.paint(ps, buffers.getBuffer(type), light, color);
+    }
+
+    private static EntityModel<LivingEntityRenderState> vanilla(BugKind kind) {
         return VANILLA.computeIfAbsent(kind, k -> {
             ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer(k.layer);
-            return k == BugKind.SILVERFISH ? new SilverfishModel<>(root) : new SpiderModel<>(root);
+            return switch (k.family) {
+                case SILVERFISH -> new SilverfishModel(root);
+                case ENDERMITE -> new EndermiteModel(root);
+                default -> new SpiderModel(root);
+            };
         });
     }
 
@@ -51,45 +77,61 @@ public final class BugRenderer {
      * @param moving    0..1, how much the legs should swing
      * @param time      ticks, for idle motion (antennae)
      */
-    public static void draw(PoseStack ps, MultiBufferSource buffers, BugKind kind, float walkPhase, float moving,
-                            float time, int packedLight) {
+    public static void draw(PoseStack ps, Sink sink, BugKind kind, float walkPhase, float moving, float time, int light) {
+        BugSettings cfg = kind.cfg();
+        int tint = cfg.tintArgb();
         ps.pushPose();
         toModelSpace(ps, kind.modelLength);
-        if (kind == BugKind.GAMMAROACH) {
-            AlexsCavesModels.Roach roach = AlexsCavesModels.roach();
-            roach.animate(walkPhase, moving, time);
-            roach.root.render(ps, buffers.getBuffer(RenderType.entityCutoutNoCull(AlexsCavesModels.GAMMAROACH)),
-                    packedLight, OverlayTexture.NO_OVERLAY, WHITE);
-            roach.root.render(ps, buffers.getBuffer(RenderType.eyes(AlexsCavesModels.GAMMAROACH_EYES)),
-                    EYES_LIGHT, OverlayTexture.NO_OVERLAY, WHITE);
-        } else {
-            HierarchicalModel<Entity> model = vanilla(kind);
-            if (kind == BugKind.SILVERFISH) {
-                // the silverfish wiggle runs on "age"; drive it by distance so it stops when the bug stops
-                model.setupAnim(null, 0f, 0f, walkPhase * 0.9f, 0f, 0f);
-            } else {
-                model.setupAnim(null, walkPhase, moving, 0f, 0f, 0f);
+        if (kind.family == BugKind.Family.ROACH) {
+            sink.layer(RenderTypes.entityCutout(AlexsCavesModels.GAMMAROACH), light, tint, (s, vc, l, c) -> {
+                AlexsCavesModels.Roach roach = AlexsCavesModels.roach();
+                roach.animate(walkPhase, moving, time);
+                roach.root.render(s, vc, l, OverlayTexture.NO_OVERLAY, c);
+            });
+            if (cfg.glowingEyes.get()) {
+                sink.layer(RenderTypes.eyes(AlexsCavesModels.GAMMAROACH_EYES), LightCoordsUtil.FULL_BRIGHT, WHITE, (s, vc, l, c) -> {
+                    AlexsCavesModels.Roach roach = AlexsCavesModels.roach();
+                    roach.animate(walkPhase, moving, time);
+                    roach.root.render(s, vc, l, OverlayTexture.NO_OVERLAY, c);
+                });
             }
-            model.renderToBuffer(ps, buffers.getBuffer(RenderType.entityCutoutNoCull(kind.texture)),
-                    packedLight, OverlayTexture.NO_OVERLAY, WHITE);
-            if (kind.glowingEyes) {
-                model.renderToBuffer(ps, buffers.getBuffer(SPIDER_EYES), EYES_LIGHT, OverlayTexture.NO_OVERLAY, WHITE);
+        } else {
+            EntityModel<LivingEntityRenderState> model = vanilla(kind);
+            Painter body = (s, vc, l, c) -> {
+                LivingEntityRenderState st = new LivingEntityRenderState();
+                if (kind.family == BugKind.Family.SPIDER) {
+                    st.walkAnimationPos = walkPhase;
+                    st.walkAnimationSpeed = moving;
+                } else {
+                    // the wiggle runs on "age"; drive it by distance so it stops when the bug stops
+                    st.ageInTicks = walkPhase * 0.9f;
+                }
+                model.setupAnim(st);
+                model.renderToBuffer(s, vc, l, OverlayTexture.NO_OVERLAY, c);
+            };
+            sink.layer(model.renderType(kind.texture), light, tint, body);
+            if (kind.hasEyes && cfg.glowingEyes.get()) {
+                sink.layer(RenderTypes.eyes(BugKind.SPIDER_EYES), LightCoordsUtil.FULL_BRIGHT, WHITE, body);
             }
         }
         ps.popPose();
     }
 
     /** A Gloomoth in flight, nose along +Z. One unit = the moth's length. */
-    public static void drawMoth(PoseStack ps, MultiBufferSource buffers, float time, int packedLight) {
+    public static void drawMoth(PoseStack ps, Sink sink, float time, int light) {
         ps.pushPose();
         toModelSpace(ps, 1.4f * 0.8f);
         ps.translate(0f, 0.4f, 0f); // centre the body on the flight point
-        AlexsCavesModels.Moth moth = AlexsCavesModels.moth();
-        moth.animate(time);
-        moth.root.render(ps, buffers.getBuffer(RenderType.entityCutoutNoCull(AlexsCavesModels.GLOOMOTH)),
-                packedLight, OverlayTexture.NO_OVERLAY, WHITE);
-        moth.root.render(ps, buffers.getBuffer(RenderType.eyes(AlexsCavesModels.GLOOMOTH_EYESPOTS)),
-                EYES_LIGHT, OverlayTexture.NO_OVERLAY, WHITE);
+        sink.layer(RenderTypes.entityCutout(AlexsCavesModels.GLOOMOTH), light, WHITE, (s, vc, l, c) -> {
+            AlexsCavesModels.Moth moth = AlexsCavesModels.moth();
+            moth.animate(time);
+            moth.root.render(s, vc, l, OverlayTexture.NO_OVERLAY, c);
+        });
+        sink.layer(RenderTypes.eyes(AlexsCavesModels.GLOOMOTH_EYESPOTS), LightCoordsUtil.FULL_BRIGHT, WHITE, (s, vc, l, c) -> {
+            AlexsCavesModels.Moth moth = AlexsCavesModels.moth();
+            moth.animate(time);
+            moth.root.render(s, vc, l, OverlayTexture.NO_OVERLAY, c);
+        });
         ps.popPose();
     }
 }

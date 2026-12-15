@@ -14,16 +14,16 @@ import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.neoforged.fml.ModList;
 
 public final class AlexsCavesModels {
     public static final String MODID = "alexscaves";
-    public static final ResourceLocation GAMMAROACH = ResourceLocation.fromNamespaceAndPath(MODID, "textures/entity/gammaroach.png");
-    public static final ResourceLocation GAMMAROACH_EYES = ResourceLocation.fromNamespaceAndPath(MODID, "textures/entity/gammaroach_eyes.png");
-    public static final ResourceLocation GLOOMOTH = ResourceLocation.fromNamespaceAndPath(MODID, "textures/entity/gloomoth.png");
-    public static final ResourceLocation GLOOMOTH_EYESPOTS = ResourceLocation.fromNamespaceAndPath(MODID, "textures/entity/gloomoth_eyespots.png");
+    public static final Identifier GAMMAROACH = Identifier.fromNamespaceAndPath(MODID, "textures/entity/gammaroach.png");
+    public static final Identifier GAMMAROACH_EYES = Identifier.fromNamespaceAndPath(MODID, "textures/entity/gammaroach_eyes.png");
+    public static final Identifier GLOOMOTH = Identifier.fromNamespaceAndPath(MODID, "textures/entity/gloomoth.png");
+    public static final Identifier GLOOMOTH_EYESPOTS = Identifier.fromNamespaceAndPath(MODID, "textures/entity/gloomoth_eyespots.png");
 
     private static Boolean loaded;
     private static Roach roach;
@@ -31,10 +31,15 @@ public final class AlexsCavesModels {
 
     private AlexsCavesModels() {}
 
+    /** True when Alex's Caves is installed. */
+    public static boolean installed() {
+        if (loaded == null) loaded = ModList.get().isLoaded(MODID);
+        return loaded;
+    }
+
     /** True when Alex's Caves is installed and its bugs are enabled in the config. */
     public static boolean available() {
-        if (loaded == null) loaded = ModList.get().isLoaded(MODID);
-        return loaded && CrawlerConfig.ALEXS_CAVES.get();
+        return installed() && CrawlerConfig.ALEXS_CAVES.get();
     }
 
     private static float r(float deg) {

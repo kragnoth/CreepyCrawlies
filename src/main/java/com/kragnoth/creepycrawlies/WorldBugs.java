@@ -1,6 +1,7 @@
 package com.kragnoth.creepycrawlies;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -9,8 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -20,12 +20,12 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.jetbrains.annotations.Nullable;
+import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
+import org.jspecify.annotations.Nullable;
 import org.joml.Quaternionf;
+import java.util.function.Predicate;
 
 /** Owns, spawns, ticks and renders all bugs in the world. */
 public final class WorldBugs {
@@ -60,8 +60,8 @@ public final class WorldBugs {
         }
 
         int max = Hallucination.scaled(CrawlerConfig.MAX_WORLD_BUGS.get());
-        if (Hallucination.active() && BUGS.size() < max && RANDOM.nextFloat() < 0.06f) {
-            if (CrawlerConfig.CEILING_DROPPERS.get() && RANDOM.nextFloat() < 0.12f) spawnDropper(level, player);
+        if (Hallucination.active() && BUGS.size() < max && RANDOM.nextFloat() < 0.06f * CrawlerConfig.SPAWN_RATE.get()) {
+            if (CrawlerConfig.CEILING_DROPPERS.get() && RANDOM.nextInt(100) < CrawlerConfig.DROPPER_CHANCE.get()) spawnDropper(level, player);
             else spawnOnGround(level, player);
         }
 
@@ -70,8 +70,9 @@ public final class WorldBugs {
             WorldCrawler near = nearest(eye, 4.0);
             if (near != null && near.state == WorldCrawler.State.CRAWL && near.pauseTicks == 0) {
                 SoundEvent ev = RANDOM.nextFloat() < 0.85f ? SoundEvents.SPIDER_STEP : SoundEvents.SILVERFISH_AMBIENT;
-                mc.getSoundManager().play(new SimpleSoundInstance(ev, SoundSource.AMBIENT,
-                        0.05f + near.size * 0.2f, 1.7f + RANDOM.nextFloat() * 0.4f, RANDOM,
+                float vol = (0.05f + near.size * 0.2f) * (float) (CrawlerConfig.SOUND_VOLUME.get() * near.kind.cfg().soundVolume.get());
+                if (vol > 0.001f) mc.getSoundManager().play(new SimpleSoundInstance(ev, SoundSource.AMBIENT,
+                        vol, 1.7f + RANDOM.nextFloat() * 0.4f, RANDOM,
                         near.pos.x, near.pos.y, near.pos.z));
             }
         }
@@ -82,6 +83,30 @@ public final class WorldBugs {
         double len = to.length();
         if (len < 1.0E-3) return true;
         return to.scale(1 / len).dot(player.getViewVector(1f)) > 0.45 && len < 20;
+    }
+
+    static int count(BugKind kind) {
+        int n = 0;
+        for (WorldCrawler b : BUGS) if (b.kind == kind) n++;
+        return n;
+    }
+
+    static int size() {
+        return BUGS.size();
+    }
+
+    /** Releases a bug on the ground near the player (used by the command). */
+    static boolean spawnNear(Level level, LocalPlayer player, BugKind kind) {
+        for (int attempt = 0; attempt < 12; attempt++) {
+            double a = RANDOM.nextDouble() * Math.PI * 2;
+            double d = 1.5 + RANDOM.nextDouble() * 3.0;
+            Vec3 floor = findFloor(level, player.getX() + Math.cos(a) * d, player.getZ() + Math.sin(a) * d, player.getY() + 3, player.getY() - 4);
+            if (floor != null) {
+                BUGS.add(new WorldCrawler(kind, RANDOM.nextFloat(), floor, WorldCrawler.State.CRAWL, RANDOM));
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable
@@ -104,14 +129,19 @@ public final class WorldBugs {
         int radius = CrawlerConfig.SPAWN_RADIUS.get();
         for (int attempt = 0; attempt < 6; attempt++) {
             // mostly behind or beside the player, so they are "just there" when you turn around
-            float yaw = (player.getYRot() + 90f + (RANDOM.nextFloat() < 0.8f ? 180f : 0f)
-                    + (RANDOM.nextFloat() - 0.5f) * 200f) * Mth.DEG_TO_RAD;
+            float yaw = CrawlerConfig.SPAWN_BEHIND.get()
+                    ? (player.getYRot() + 90f + (RANDOM.nextFloat() < 0.8f ? 180f : 0f) + (RANDOM.nextFloat() - 0.5f) * 200f) * Mth.DEG_TO_RAD
+                    : RANDOM.nextFloat() * Mth.TWO_PI;
             double dist = 2.5 + RANDOM.nextDouble() * (radius - 2.5);
             double x = player.getX() + Math.cos(yaw) * dist;
             double z = player.getZ() + Math.sin(yaw) * dist;
             Vec3 floor = findFloor(level, x, z, player.getY() + 3, player.getY() - 5);
             if (floor != null) {
-                BUGS.add(new WorldCrawler(BugKind.random(RANDOM), RANDOM.nextFloat(), floor, WorldCrawler.State.CRAWL, RANDOM));
+                BlockPos at = BlockPos.containing(floor);
+                BugKind kind = BugKind.pick(RANDOM, k -> k.cfg().worldEnabled.get() && count(k) < k.cfg().maxWorld.get()
+                        && k.cfg().allowedAt(level, at));
+                if (kind == null) return;
+                BUGS.add(new WorldCrawler(kind, RANDOM.nextFloat(), floor, WorldCrawler.State.CRAWL, RANDOM));
                 return;
             }
         }
@@ -123,7 +153,10 @@ public final class WorldBugs {
             double z = player.getZ() + (RANDOM.nextDouble() - 0.5) * 6;
             Vec3 ceiling = findCeiling(level, x, z, player.getEyeY(), player.getEyeY() + 7);
             if (ceiling != null) {
-                BugKind kind = RANDOM.nextFloat() < 0.7f ? BugKind.SPIDER : BugKind.CAVE_SPIDER;
+                BlockPos at = BlockPos.containing(ceiling.subtract(0, 1, 0));
+                BugKind kind = BugKind.pick(RANDOM, k -> k.cfg().worldEnabled.get() && count(k) < k.cfg().maxWorld.get()
+                        && k.cfg().allowedAt(level, at), k -> k.cfg().ceilingDropWeight.get());
+                if (kind == null) return;
                 WorldCrawler bug = new WorldCrawler(kind, RANDOM.nextFloat(), ceiling.subtract(0, 0.05, 0),
                         WorldCrawler.State.DESCEND, RANDOM);
                 bug.pos = bug.prevPos = ceiling.subtract(0, bug.size * 1.5 + 0.05, 0);
@@ -170,7 +203,7 @@ public final class WorldBugs {
 
     /** Bugs that were on your inventory screen tumble off you onto the ground. */
     static void dropFromPlayer(LocalPlayer player, BugKind kind, float sizeT) {
-        if (!CrawlerConfig.WORLD_BUGS.get()) return;
+        if (!CrawlerConfig.WORLD_BUGS.get() || !kind.cfg().worldEnabled.get()) return;
         float a = RANDOM.nextFloat() * Mth.TWO_PI;
         Vec3 out = new Vec3(Math.cos(a), 0, Math.sin(a));
         Vec3 at = player.position().add(out.scale(0.25)).add(0, 0.6 + RANDOM.nextDouble() * 0.9, 0);
@@ -182,10 +215,10 @@ public final class WorldBugs {
     }
 
     /** Takes the bugs closest to the player out of the world, nearest first. */
-    static List<WorldCrawler> takeNear(Vec3 center, double radius, int max) {
+    static List<WorldCrawler> takeNear(Vec3 center, double radius, int max, Predicate<WorldCrawler> filter) {
         List<WorldCrawler> near = new ArrayList<>();
         for (WorldCrawler bug : BUGS) {
-            if (bug.state != WorldCrawler.State.DESCEND && bug.pos.distanceTo(center) <= radius) near.add(bug);
+            if (bug.state != WorldCrawler.State.DESCEND && bug.pos.distanceTo(center) <= radius && filter.test(bug)) near.add(bug);
         }
         near.sort(Comparator.comparingDouble(b -> b.pos.distanceToSqr(center)));
         if (near.size() > max) near = new ArrayList<>(near.subList(0, max));
@@ -195,31 +228,31 @@ public final class WorldBugs {
 
     // ------------------------------------------------------------------ rendering
 
-    static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+    static void render(SubmitCustomGeometryEvent event) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || (BUGS.isEmpty() && !HeadFlies.hasFlies())) return;
 
-        float pt = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-        Vec3 cam = event.getCamera().getPosition();
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        PoseStack ps = new PoseStack();
+        float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        Vec3 cam = event.getLevelRenderState().cameraRenderState.pos;
+        SubmitNodeCollector collector = event.getSubmitNodeCollector();
+        PoseStack ps = event.getPoseStack();
+        BugRenderer.Sink sink = BugRenderer.world(collector, ps);
         float time = (level.getGameTime() % 24000L) + pt;
 
         for (WorldCrawler bug : BUGS) {
             Vec3 p = bug.prevPos.lerp(bug.pos, pt);
-            AABB box = new AABB(p, p).inflate(bug.size * 1.5 + 0.1);
-            if (!event.getFrustum().isVisible(box)) continue;
+            if (p.distanceToSqr(cam) > 64 * 64) continue;
             BlockPos lightPos = BlockPos.containing(p.add(WorldCrawler.vec(bug.normal).scale(0.3)));
-            float light = light(level, lightPos);
-            int packedLight = LevelRenderer.getLightColor(level, lightPos);
+            int packedLight = LevelRenderer.getLightCoords(level, lightPos);
 
             if (bug.state == WorldCrawler.State.DESCEND && bug.anchor != null) {
                 ps.pushPose();
                 double tip = p.y + bug.size * 1.4;
                 ps.translate(p.x - cam.x, tip - cam.y, p.z - cam.z);
-                BugModel.thread(ps, buffers.getBuffer(RenderType.debugQuads()), (float) Math.max(0, bug.anchor.y - tip), light);
+                float len = (float) Math.max(0, bug.anchor.y - tip);
+                collector.submitCustomGeometry(ps, BugModel.layer(),
+                        (pose, vc) -> BugModel.run(pose, s -> BugModel.thread(s, vc, len, packedLight)));
                 ps.popPose();
             }
 
@@ -230,21 +263,15 @@ public final class WorldBugs {
             if (bug.state == WorldCrawler.State.DESCEND) {
                 // hang head-down from the thread, slowly turning
                 ps.translate(0, bug.size * 0.5, 0);
-                ps.mulPose(com.mojang.math.Axis.YP.rotation(time * 0.02f + bug.sizeT * 6f));
-                ps.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90f));
+                ps.mulPose(Axis.YP.rotation(time * 0.02f + bug.sizeT * 6f));
+                ps.mulPose(Axis.XP.rotationDegrees(90f));
             }
             ps.scale(bug.size, bug.size, bug.size);
             float moving = Mth.clamp((bug.walkPhase - bug.prevWalkPhase) * 4f, 0f, 1f);
-            BugRenderer.draw(ps, buffers, bug.kind, Mth.lerp(pt, bug.prevWalkPhase, bug.walkPhase), moving, time, packedLight);
+            BugRenderer.draw(ps, sink, bug.kind, Mth.lerp(pt, bug.prevWalkPhase, bug.walkPhase), moving, time, packedLight);
             ps.popPose();
         }
 
-        HeadFlies.render(ps, buffers, cam, pt, time, level);
-        buffers.endLastBatch();
-    }
-
-    static float light(Level level, BlockPos pos) {
-        int raw = level.getMaxLocalRawBrightness(pos);
-        return 0.18f + 0.82f * (raw / 15f);
+        HeadFlies.render(ps, collector, sink, cam, pt, time, level);
     }
 }

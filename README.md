@@ -1,40 +1,42 @@
-# Creepy Crawlies (NeoForge 1.21.1)
+# Creepy Crawlies (NeoForge 26.1.2)
 
-A client-only Halloween gag. Only the player with the mod sees anything; servers don't need it.
+A client-side mod: only the player who has it sees anything, servers don't need it. Spiders,
+silverfish and other creepy crawlies scuttle over your screens and your world, and **every
+creature is configurable**.
 
-- **Inventory screens:** spiders and roaches crawl over any container screen. They wander, visit
-  slots with items in them, scatter away from your cursor, and can be squished with a left click
-  (the click is swallowed, so you won't grab the item under it).
-- **Hand-off:** when you open an inventory, bugs near you climb up into it from the bottom of the
-  screen. When you close it, every bug on the screen falls off you onto the ground.
-- **In the world:** bugs walk on real block collision surfaces. They climb walls, cross ceilings,
-  wrap over edges, and spiders lower themselves from ceilings on a silk thread.
-- **Flies** buzz around your head during an episode.
+- **Inventory screens:** bugs crawl over container screens, visit slots that hold items, scatter
+  from your cursor and can be squished with a left click (the click is swallowed).
+- **Hand-off:** open an inventory and nearby bugs climb up into it; close it and every bug falls
+  off you onto the ground.
+- **In the world:** bugs walk on real block collision surfaces, climb walls, cross ceilings, and
+  spiders lower themselves from ceilings on a silk thread. Flies buzz around your head.
+- **Creatures:** spider, cave spider, silverfish, endermite, plus Alex's Caves Gammaroaches and
+  Gloomoths when that mod is installed. They use the real mob models and textures, so resource
+  packs retexture them.
 
-## What they look like
+## Configuration
 
-Bugs use real mob models and textures:
-- vanilla **spider** and **cave spider**, with their glowing eye layer
-- vanilla **silverfish**
+`config/creepycrawlies-client.toml`, or Mods → Creepy Crawlies → Config in-game.
 
-Resource packs that retexture those mobs retexture the bugs too.
+- **General:** when they appear (always, random episodes, only in darkness, only underground,
+  only when hurt), episode timing, overall intensity and spawn rate, Halloween multiplier.
+- **World / Screens / Flies:** caps, spawn radius, lifetimes, scurry distance, which screens
+  (containers, your inventory, all), squish marks, fly kind/size/speed/orbit.
+- **Bug types (one section per creature):** enabled, spawn weight, size scale, tint colour,
+  glowing eyes, squish colour, sound volume; in the world: size range, speed, wall climbing,
+  ceiling-drop weight, light range, sky access, dimension whitelist/blacklist, cap; on screens:
+  size range, speed, flees cursor and how far, visits items, squishable and how many hits, cap.
 
-With **Alex's Caves** installed (optional; it switches on automatically and can be turned off
-in the config):
-- **Gammaroaches** join the spiders and crawl everywhere, eyes glowing.
-- **Gloomoths** circle your head instead of the plain flies.
+Keybind: "Toggle creepy crawlies" (unbound by default). Client command: `/crawlies spawn <type>
+[count]`, `/crawlies clear`, `/crawlies toggle` for trying out your settings.
 
-No Alex's Caves textures are bundled; they are read from the installed mod.
-- **Episodes:** by default the bugs come and go in random bouts. On Oct 31 they're always on, and
-  there are twice as many.
+## Building
 
-Config: `config/creepycrawlies-client.toml`, or Mods → Creepy Crawlies → Config in-game.
-Keybind: "Toggle creepy crawlies" (unbound by default, under Controls).
+`./gradlew build` (Java 25) → `build/libs/creepycrawlies-<version>.jar`. Test: `./gradlew runClient`.
+Config text (lang file and toml comments) is generated: edit `tools/gen_config_text.py`, run it.
 
 ## Credits and licence
 
 Mod code: MIT, by Kragnoth (coded with AI help). `AlexsCavesModels.java` ports the Gammaroach and
 Gloomoth model geometry from [Alex's Caves](https://github.com/AlexModGuy/AlexsCaves) by
 AlexModGuy and is under the LGPL, the same as Alex's Caves.
-
-Build: `./gradlew build` → `build/libs/creepycrawlies-1.1.0.jar`. Test: `./gradlew runClient`.

@@ -6,8 +6,7 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -24,8 +23,8 @@ public final class HeadFlies {
     private static final float MOTH_SCALE = 0.17f;
 
     private static final class Fly {
-        final float radius = 0.45f + RANDOM.nextFloat() * 0.45f;
-        final float w1 = (0.09f + RANDOM.nextFloat() * 0.08f) * (RANDOM.nextBoolean() ? 1 : -1);
+        final float radius = (0.45f + RANDOM.nextFloat() * 0.45f) * (float) CrawlerConfig.FLY_ORBIT.get().doubleValue();
+        final float w1 = (0.09f + RANDOM.nextFloat() * 0.08f) * (float) CrawlerConfig.FLY_SPEED.get().doubleValue() * (RANDOM.nextBoolean() ? 1 : -1);
         final float w2 = 0.05f + RANDOM.nextFloat() * 0.07f;
         final float phase = RANDOM.nextFloat() * Mth.TWO_PI;
         final float yOffset = (RANDOM.nextFloat() - 0.3f) * 0.35f;
@@ -102,8 +101,17 @@ public final class HeadFlies {
         }
     }
 
-    static void render(PoseStack ps, MultiBufferSource buffers, Vec3 cam, float pt, float time, Level level) {
-        boolean moths = AlexsCavesModels.available();
+    private static boolean moths() {
+        return switch (CrawlerConfig.FLY_KIND.get()) {
+            case MOTH -> AlexsCavesModels.installed();
+            case FLY -> false;
+            case AUTO -> AlexsCavesModels.available();
+        };
+    }
+
+    static void render(PoseStack ps, SubmitNodeCollector collector, BugRenderer.Sink sink, Vec3 cam, float pt, float time, Level level) {
+        boolean moths = moths();
+        float sizeMul = (float) CrawlerConfig.FLY_SIZE.get().doubleValue();
         for (Fly f : FLIES) {
             Vec3 p = f.prevPos.lerp(f.pos, pt);
             Vec3 dir = f.pos.subtract(f.prevPos);
@@ -113,14 +121,18 @@ public final class HeadFlies {
                 Vector3f d = new Vector3f((float) dir.x, (float) dir.y, (float) dir.z).normalize();
                 ps.mulPose(new Quaternionf().rotationTo(new Vector3f(0, 0, 1), d));
             }
-            BlockPos lightPos = BlockPos.containing(p);
+            int light = LevelRenderer.getLightCoords(level, BlockPos.containing(p));
             if (moths) {
                 // Gloomoths are drawn to you like a lamp
-                ps.scale(MOTH_SCALE, MOTH_SCALE, MOTH_SCALE);
-                BugRenderer.drawMoth(ps, buffers, time + f.phase * 10f, LevelRenderer.getLightColor(level, lightPos));
+                float s = MOTH_SCALE * sizeMul;
+                ps.scale(s, s, s);
+                BugRenderer.drawMoth(ps, sink, time + f.phase * 10f, light);
             } else {
-                ps.scale(SCALE, SCALE, SCALE);
-                BugModel.drawFly(ps, buffers.getBuffer(RenderType.debugQuads()), time + f.phase * 10f, WorldBugs.light(level, lightPos));
+                float s = SCALE * sizeMul;
+                ps.scale(s, s, s);
+                float t = time + f.phase * 10f;
+                collector.submitCustomGeometry(ps, BugModel.layer(),
+                        (pose, vc) -> BugModel.run(pose, st -> BugModel.drawFly(st, vc, t, light, 0xFFFFFF)));
             }
             ps.popPose();
         }
