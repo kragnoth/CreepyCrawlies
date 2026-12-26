@@ -231,7 +231,7 @@ public final class WorldCrawler {
             next = pos.add(vel);
         }
         pos = next;
-        if (age > life + 400 || pos.y < level.getMinBuildHeight() - 8) removed = true;
+        if (age > life + 400 || pos.y < level.getMinY() - 8) removed = true;
     }
 
     private void descend(Level level, RandomSource r) {
@@ -336,7 +336,7 @@ public final class WorldCrawler {
     static Vec3 tangentNormalized(Vec3 v, Vec3 n, RandomSource r) {
         Vec3 t = tangent(v, n);
         if (t.lengthSqr() < 1.0E-6) {
-            Direction.Axis a = otherAxis(Direction.getNearest(n.x, n.y, n.z).getAxis(), Direction.Axis.values()[r.nextInt(3)]);
+            Direction.Axis a = otherAxis(dominantAxis(n), Direction.Axis.values()[r.nextInt(3)]);
             t = tangent(unit(a), n);
             if (t.lengthSqr() < 1.0E-6) t = tangent(new Vec3(1, 1, 1), n);
         }
@@ -347,5 +347,11 @@ public final class WorldCrawler {
     static Vec3 rotateAround(Vec3 v, Vec3 k, float angle) {
         double c = Math.cos(angle), s = Math.sin(angle);
         return v.scale(c).add(k.cross(v).scale(s)).add(k.scale(k.dot(v) * (1 - c)));
+    }
+
+    private static Direction.Axis dominantAxis(Vec3 v) {
+        double ax = Math.abs(v.x), ay = Math.abs(v.y), az = Math.abs(v.z);
+        if (ax >= ay && ax >= az) return Direction.Axis.X;
+        return ay >= az ? Direction.Axis.Y : Direction.Axis.Z;
     }
 }

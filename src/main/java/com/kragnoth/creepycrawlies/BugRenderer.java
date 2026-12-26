@@ -28,7 +28,7 @@ import net.minecraft.util.LightCoordsUtil;
  * the level's submit pass, the GUI sink draws straight into a picture-in-picture buffer.
  */
 public final class BugRenderer {
-    private static final Map<BugKind, EntityModel<LivingEntityRenderState>> VANILLA = new EnumMap<>(BugKind.class);
+    private static final Map<BugKind, EntityModel<? super LivingEntityRenderState>> VANILLA = new EnumMap<>(BugKind.class);
     private static final int WHITE = 0xFFFFFFFF;
 
     /** Paints one model layer into a vertex consumer. */
@@ -54,7 +54,7 @@ public final class BugRenderer {
         return (type, light, color, painter) -> painter.paint(ps, buffers.getBuffer(type), light, color);
     }
 
-    private static EntityModel<LivingEntityRenderState> vanilla(BugKind kind) {
+    private static EntityModel<? super LivingEntityRenderState> vanilla(BugKind kind) {
         return VANILLA.computeIfAbsent(kind, k -> {
             ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer(k.layer);
             return switch (k.family) {
@@ -96,7 +96,7 @@ public final class BugRenderer {
                 });
             }
         } else {
-            EntityModel<LivingEntityRenderState> model = vanilla(kind);
+            EntityModel<? super LivingEntityRenderState> model = vanilla(kind);
             Painter body = (s, vc, l, c) -> {
                 LivingEntityRenderState st = new LivingEntityRenderState();
                 if (kind.family == BugKind.Family.SPIDER) {
